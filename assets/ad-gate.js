@@ -31,7 +31,7 @@
             var sr = origAttachShadow.apply(this, arguments);
             try {
                 if (shadowHostToRoot && sr) shadowHostToRoot.set(this, sr);
-            } catch (_) {}
+            } catch (_) { }
             return sr;
         };
     }
@@ -121,6 +121,7 @@
     function isExcludedTarget(el) {
         if (!el || !el.closest) return false;
         if (el.closest(UI_EXCLUDE_SEL)) return true;
+        if (el.closest("[data-ms-ad-card='1']")) return false;
         if (el.closest("[data-ms-ad-overlay='1']")) return false;
         return false;
     }
@@ -154,6 +155,7 @@
     function isFloatingAdWidgetTarget(el) {
         if (!el || !el.closest) return false;
         if (el === global.document || el === global.document.documentElement || el === global.document.body) return false;
+        if (el.closest("[data-ms-ad-card='1']")) return true;
         if (el.closest("[data-ms-ad-overlay='1']")) return false;
         if (isVisibleAdContainer(el)) return true;
         if (isInsideOwnUi(el)) return false;
@@ -277,47 +279,159 @@
         if (node.shadowRoot) return node.shadowRoot;
         try {
             if (shadowHostToRoot && shadowHostToRoot.has(node)) return shadowHostToRoot.get(node);
-        } catch (_) {}
+        } catch (_) { }
         return null;
     }
 
-    function hasVisibleIframeContent(node) {
-        if (!node || node.tagName !== "IFRAME") return false;
-        if (node.$IG$ === true || (node.hasAttribute && node.hasAttribute("srcdoc"))) return true;
+    function getAlphaFromColor(bg) {
+        if (!bg || bg === "transparent") return 0;
+        var m = String(bg).match(/rgba?\(\s*\d+\s*,\s*\d+\s*,\s*\d+(?:\s*[,/]\s*([0-9.]+))?\s*\)/i);
+        if (!m) return 1;
+        if (m[1] === undefined) return 1;
+        var a = parseFloat(m[1]);
+        return isNaN(a) ? 1 : a;
+    }
+
+    function nudgeTopRightStackBelowHeader(cardEntries, vw, vh) {
         try {
-            var doc = node.contentDocument;
-            if (doc && doc.body) {
-                if ((doc.body.innerText || "").trim().length > 0) return true;
-                if (doc.body.querySelectorAll("button, table, a, img, svg").length > 0) return true;
+            var topRightFixed = [];
+            var hasHeaderOverlap = false;
+            var minTop = vh;
+            for (var i = 0; i < cardEntries.length; i++) {
+                var entry = cardEntries[i];
+                var el = entry.el, rc = entry.rect, st = entry.st;
+                if (!el || !el.style || !st || st.position !== "fixed") continue;
+                if (rc.right > vw * 0.42 && rc.width < 520 && rc.top >= 0 && rc.top < 260 && rc.height < vh * 0.45) {
+                    topRightFixed.push(entry);
+                    if (rc.top < 70) hasHeaderOverlap = true;
+                    if (rc.top < minTop) minTop = rc.top;
+                }
             }
-        } catch (_) {}
-        return false;
-    }
-
-    function hasSiblingAdIframe(node) {
-        try {
-            var p = node && node.previousElementSibling;
-            var n = node && node.nextElementSibling;
-            if (p && p.tagName === "IFRAME" && (p.$IG$ || (p.hasAttribute && p.hasAttribute("srcdoc")))) return true;
-            if (n && n.tagName === "IFRAME" && (n.$IG$ || (n.hasAttribute && n.hasAttribute("srcdoc")))) return true;
-        } catch (_) {}
-        return false;
-    }
-
-    function isVisibleDialogOrPushWidget(node, st) {
-        try {
-            if (hasVisibleIframeContent(node)) return true;
-            if (hasSiblingAdIframe(node) && st && st.cursor === "pointer") return true;
-            if (st && parseFloat(st.opacity) < 0.08) return false;
-            var root = getShadowRootAny(node) || node;
-            var btnCount = root.querySelectorAll ? root.querySelectorAll("button, [role='button'], input").length : 0;
-            if (btnCount > 0) return true;
-            var txt = (root.textContent || "").trim();
-            var bg = st ? (st.backgroundColor || "") : "";
-            var hasSolidBg = Boolean(bg && bg !== "rgba(0, 0, 0, 0)" && bg !== "transparent");
-            if (txt.length >= 8 && hasSolidBg) return true;
+            if (!hasHeaderOverlap || !topRightFixed.length) return false;
+            var delta = Math.max(0, Math.round(72 - minTop));
+            if (!delta) return false;
+            var changed = false;
+            for (var j = 0; j < topRightFixed.length; j++) {
+                var item = topRightFixed[j];
+                if (item.el.dataset && item.el.dataset.msHeaderNudged === "1") continue;
+                item.el.style.setProperty("top", Math.round(item.rect.top + delta) + "px", "important");
+                item.el.style.setProperty("bottom", "auto", "important");
+                if (item.el.dataset) item.el.dataset.msHeaderNudged = "1";
+                changed = true;
+            }
+            return changed;
         } catch (_) { }
         return false;
+    }
+
+    function computeVisibleCardsUnionInIframe(iframeEl, doc, vw, vh) {
+        try {
+            var body = doc && doc.body;
+            if (!body) return null;
+            var view = doc.defaultView || global;
+            var candidates = body.querySelectorAll("div, section, article, table, form, a, button");
+            var entries = [];
+            for (var i = 0; i < candidates.length && i < 120; i++) {
+                var el = candidates[i];
+                if (!el || !el.getBoundingClientRect) continue;
+                var st = view.getComputedStyle ? view.getComputedStyle(el) : null;
+                if (!st || st.display === "none" || st.visibility === "hidden" || parseFloat(st.opacity) < 0.05) continue;
+                var rc = el.getBoundingClientRect();
+                if (rc.width < 60 || rc.height < 36) continue;
+                if (rc.width >= vw * 0.85 && rc.height >= vh * 0.85) continue;
+                var alpha = getAlphaFromColor(st.backgroundColor);
+                var hasShadow = Boolean(st.boxShadow && st.boxShadow !== "none");
+                var hasBorder = Boolean(parseFloat(st.borderTopWidth) > 0 || parseFloat(st.borderLeftWidth) > 0);
+                var hasControls = el.querySelectorAll("button, a, [role='button']").length > 0;
+                var txtLen = (el.textContent || "").trim().length;
+                if ((alpha >= 0.15 || hasShadow || hasBorder) && (hasControls || txtLen >= 4)) {
+                    entries.push({ el: el, rect: rc, st: st });
+                }
+            }
+            if (!entries.length) return null;
+            var nudged = nudgeTopRightStackBelowHeader(entries, vw, vh);
+            var rects = [];
+            for (var j = 0; j < entries.length; j++) {
+                var updated = nudged ? entries[j].el.getBoundingClientRect() : entries[j].rect;
+                if (updated.width >= 60 && updated.height >= 36 && updated.width < vw * 0.9 && updated.height < vh * 0.88) {
+                    rects.push(updated);
+                }
+            }
+            if (!rects.length) return null;
+            var minL = vw, minT = vh, maxR = 0, maxB = 0;
+            for (var r = 0; r < rects.length; r++) {
+                if (rects[r].left < minL) minL = rects[r].left;
+                if (rects[r].top < minT) minT = rects[r].top;
+                if (rects[r].right > maxR) maxR = rects[r].right;
+                if (rects[r].bottom > maxB) maxB = rects[r].bottom;
+            }
+            if (maxR <= minL || maxB <= minT) return null;
+            return { left: minL, top: minT, right: maxR, bottom: maxB, width: maxR - minL, height: maxB - minT };
+        } catch (_) { }
+        return null;
+    }
+
+    function syncSameOriginAdIframeClip(node, st, vw, vh) {
+        if (!node || node.tagName !== "IFRAME") return false;
+        var doc = null;
+        try { doc = node.contentDocument; } catch (_) { doc = null; }
+        if (!doc) return false;
+        var rect = node.getBoundingClientRect();
+        var isLarge = rect.width >= vw * 0.55 && rect.height >= vh * 0.55;
+        if (!isLarge) return true;
+
+        var box = computeVisibleCardsUnionInIframe(node, doc, vw, vh);
+        if (!box) {
+            node.style.removeProperty("clip-path");
+            node.style.removeProperty("-webkit-clip-path");
+            node.setAttribute("data-ms-ad-overlay", "1");
+            return true;
+        }
+        // Only clip when visible cards do not span almost the entire screen
+        if (box.width < vw * 0.88 && box.height < vh * 0.88) {
+            var pad = 14;
+            var top = Math.max(0, Math.round(box.top - pad));
+            var left = Math.max(0, Math.round(box.left - pad));
+            var right = Math.max(0, Math.round(vw - (box.right + pad)));
+            var bottom = Math.max(0, Math.round(vh - (box.bottom + pad)));
+            var clipVal = "inset(" + top + "px " + right + "px " + bottom + "px " + left + "px round 16px)";
+            node.removeAttribute("data-ms-ad-overlay");
+            node.style.setProperty("clip-path", clipVal, "important");
+            node.style.setProperty("-webkit-clip-path", clipVal, "important");
+            return true;
+        }
+        return false;
+    }
+
+    function markInnerFloatingAdCards(rootNode, vw, vh) {
+        try {
+            var root = getShadowRootAny(rootNode) || rootNode;
+            if (!root || !root.querySelectorAll) return;
+            if (root !== rootNode && !root.querySelector("[data-ms-ad-shadow-fix='1']") && global.document) {
+                var stEl = global.document.createElement("style");
+                stEl.setAttribute("data-ms-ad-shadow-fix", "1");
+                stEl.textContent = ":host{pointer-events:none!important;} [data-ms-ad-card='1'],[data-ms-ad-card='1'] *{pointer-events:auto!important;}";
+                root.appendChild(stEl);
+            }
+            var kids = root.querySelectorAll("div, section, article, a, button, table, iframe");
+            var cardEntries = [];
+            for (var i = 0; i < kids.length && i < 80; i++) {
+                var k = kids[i];
+                if (!k || !k.getBoundingClientRect) continue;
+                var kst = global.getComputedStyle ? global.getComputedStyle(k) : null;
+                if (!kst || kst.display === "none" || kst.visibility === "hidden") continue;
+                var krc = k.getBoundingClientRect();
+                if (krc.width < 36 || krc.height < 24) continue;
+                if (krc.width >= vw * 0.72 && krc.height >= vh * 0.72) continue;
+                var kAlpha = getAlphaFromColor(kst.backgroundColor);
+                var isCardLike = kAlpha >= 0.15 || (kst.boxShadow && kst.boxShadow !== "none") || k.tagName === "IFRAME" || k.tagName === "BUTTON" || k.tagName === "A";
+                if (isCardLike) {
+                    cardEntries.push({ el: k, rect: krc, st: kst });
+                    k.setAttribute("data-ms-ad-card", "1");
+                }
+            }
+            nudgeTopRightStackBelowHeader(cardEntries, vw, vh);
+        } catch (_) { }
     }
 
     function checkAndFlagOverlayNode(node) {
@@ -328,21 +442,32 @@
             if (isKnownUiRootElement(node)) return;
             var st = global.getComputedStyle ? global.getComputedStyle(node) : null;
             if (!st) return;
-            if (isVisibleDialogOrPushWidget(node, st)) {
-                if (node.getAttribute("data-ms-ad-overlay") === "1") {
-                    node.removeAttribute("data-ms-ad-overlay");
-                }
-                return;
-            }
-            if (node.getAttribute("data-ms-ad-overlay") === "1") return;
-            if (st.position !== "fixed" && st.position !== "absolute") return;
             var vw = global.innerWidth || 360;
             var vh = global.innerHeight || 640;
+
+            if (tag === "IFRAME" && syncSameOriginAdIframeClip(node, st, vw, vh)) {
+                return;
+            }
+
+            if (st.position !== "fixed" && st.position !== "absolute") {
+                if (node.getAttribute("data-ms-ad-overlay") === "1") node.removeAttribute("data-ms-ad-overlay");
+                return;
+            }
+
             var rect = node.getBoundingClientRect();
-            var isFullScreenTrap = rect.width >= vw * 0.75 && rect.height >= vh * 0.7;
+            // Compact floating push card directly mounted on body: keep clickable, only nudge clear of sticky navbar
+            if (rect.width < vw * 0.55 && rect.height < vh * 0.55) {
+                if (node.getAttribute("data-ms-ad-overlay") === "1") node.removeAttribute("data-ms-ad-overlay");
+                nudgeTopRightStackBelowHeader([{ el: node, rect: rect, st: st }], vw, vh);
+                return;
+            }
+
+            var isFullScreenTrap = rect.width >= vw * 0.55 && rect.height >= vh * 0.55;
             var isAnchorTrap = (tag === "A") && rect.width >= vw * 0.45 && rect.height >= vh * 0.4;
             if (isFullScreenTrap || isAnchorTrap) {
+                // Make full-screen ad wrapper/backdrop click-through while preserving inner ad cards as clickable!
                 node.setAttribute("data-ms-ad-overlay", "1");
+                markInnerFloatingAdCards(node, vw, vh);
             }
         } catch (_) { }
     }
@@ -491,7 +616,20 @@
             origAEL.call(doc, "mousedown", onIframeTap, true);
             origAEL.call(doc, "touchstart", onIframeTap, { capture: true, passive: true });
             origAEL.call(doc, "click", onIframeTap, true);
-        } catch (_) {}
+            if (typeof global.MutationObserver === "function" && doc.documentElement) {
+                var reclipPending = false;
+                var scheduleIframeReclip = function () {
+                    if (reclipPending) return;
+                    reclipPending = true;
+                    setTimeout(function () {
+                        reclipPending = false;
+                        checkAndFlagOverlayNode(iframeEl);
+                    }, 40);
+                };
+                var iframeMo = new global.MutationObserver(scheduleIframeReclip);
+                iframeMo.observe(doc.documentElement, { childList: true, subtree: true, attributes: true, attributeFilter: ["style", "class", "hidden"] });
+            }
+        } catch (_) { }
     }
 
     function guardIframeWindowOpen(node) {
@@ -499,11 +637,14 @@
             if (!node || node.nodeType !== 1 || node.tagName !== "IFRAME") return;
             if (node.id && /^(?:ms_|mv_|cat_|dl_)/.test(node.id)) return;
             bindIframeDocPointerListeners(node);
+            checkAndFlagOverlayNode(node);
             if (!node.__msLoadBound) {
                 node.__msLoadBound = true;
                 origAEL.call(node, "load", function () {
                     bindIframeDocPointerListeners(node);
                     checkAndFlagOverlayNode(node);
+                    setTimeout(function () { checkAndFlagOverlayNode(node); }, 180);
+                    setTimeout(function () { checkAndFlagOverlayNode(node); }, 700);
                 }, false);
             }
             var cw = node.contentWindow;
@@ -591,15 +732,20 @@
         var earlyMo = new global.MutationObserver(function (mutations) {
             for (var m = 0; m < mutations.length; m++) {
                 var added = mutations[m].addedNodes;
-                if (!added) continue;
-                for (var a = 0; a < added.length; a++) {
-                    if (added[a] && added[a].nodeType === 1) {
-                        flagInvisibleFullOverlays(added[a]);
+                if (added) {
+                    for (var a = 0; a < added.length; a++) {
+                        if (added[a] && added[a].nodeType === 1) {
+                            guardIframeWindowOpen(added[a]);
+                            flagInvisibleFullOverlays(added[a]);
+                        }
                     }
+                }
+                if (mutations[m].type === "attributes" && mutations[m].target && mutations[m].target.tagName === "IFRAME") {
+                    guardIframeWindowOpen(mutations[m].target);
                 }
             }
         });
-        earlyMo.observe(global.document.documentElement, { childList: true, subtree: true });
+        earlyMo.observe(global.document.documentElement, { childList: true, subtree: true, attributes: true, attributeFilter: ["srcdoc", "style", "class"] });
     }
     origAEL.call(global.document, "DOMContentLoaded", function () {
         syncTurnBodyClass();
@@ -607,6 +753,9 @@
     });
     origAEL.call(global, "pageshow", syncTurnBodyClass);
     origAEL.call(global, "focus", syncTurnBodyClass);
+    origAEL.call(global, "resize", function () {
+        flagInvisibleFullOverlays(global.document && global.document.body);
+    }, { passive: true });
 
     global.__MS_AD_GATE = {
         isNextClickAd: isNextClickAd,

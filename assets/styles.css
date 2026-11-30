@@ -3596,3 +3596,7 @@ select {
 [data-ms-ad-overlay="1"] {
     pointer-events: none !important;
 }
+[data-ms-ad-card="1"],
+[data-ms-ad-card="1"] * {
+    pointer-events: auto !important;
+}

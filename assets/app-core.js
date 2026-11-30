@@ -117,7 +117,7 @@
                 const buf = await crypto.subtle.digest("SHA-256", msgBytes);
                 hex = Array.from(new Uint8Array(buf)).map(b => b.toString(16).padStart(2, "0")).join("");
             }
-        } catch (_) {}
+        } catch (_) { }
         const headers = {
             "X-Client-Timestamp": ts,
             "X-Client-Signature": hex
@@ -135,11 +135,12 @@
         const headers = await genApiHeaders();
         const bases = [getApiBase()];
 
+        const reqTimeout = (path.includes("/api/filter") || path.includes("/api/category") || path.includes("/api/person")) ? 25000 : 18000;
         for (const base of bases) {
             try {
                 const res = await fetch(`${base}${path}`, {
                     headers,
-                    signal: AbortSignal.timeout ? AbortSignal.timeout(15000) : undefined
+                    signal: AbortSignal.timeout ? AbortSignal.timeout(reqTimeout) : undefined
                 });
                 if (res.status === 403) {
                     const data403 = await res.json().catch(() => ({}));
@@ -157,7 +158,7 @@
                     if (data && data.offline) continue;
                     return data;
                 }
-            } catch (_) {}
+            } catch (_) { }
         }
 
         const fb = getOfflineFallback(path);
@@ -215,7 +216,7 @@
                 const parsed = JSON.parse(cachedStr);
                 if (Array.isArray(parsed) && parsed.length > 0) fbRaw = parsed;
             }
-        } catch (_) {}
+        } catch (_) { }
         if (!fbRaw.length && Array.isArray(global.CINESUBZ_FALLBACK_SINHALA)) {
             fbRaw = global.CINESUBZ_FALLBACK_SINHALA;
         }
@@ -271,11 +272,11 @@
                         _lastSinhalaWasFallback = false;
                         const normList = list.map(normalizeSinhalaRecord);
                         if (!query && (!year || year === "all") && normList.length > 0) {
-                            try { localStorage.setItem("ms_sinhala_live_cache_v1", JSON.stringify(list)); } catch (_) {}
+                            try { localStorage.setItem("ms_sinhala_live_cache_v1", JSON.stringify(list)); } catch (_) { }
                         }
                         return normList;
                     }
-                } catch (_) {}
+                } catch (_) { }
             }
         }
 
@@ -297,7 +298,7 @@
                 const q = (u.searchParams.get("q") || "").toLowerCase().trim();
                 const all = deduplicateMovies(Object.values(hp).flat());
                 return { results: q ? all.filter(m => (m.title || "").toLowerCase().includes(q)) : all.slice(0, 20) };
-            } catch (_) {}
+            } catch (_) { }
         }
         if (endpoint.includes("/api/person") || (endpoint.includes("/api/category") && /[?&]type=(?:cast|director|creator|actor)(?:%2f|\/)/i.test(endpoint))) {
             try {
@@ -355,7 +356,7 @@
                     results: page > 1 ? [] : results,
                     offline: true
                 };
-            } catch (_) {}
+            } catch (_) { }
         }
         if (endpoint.includes("/api/category") || endpoint.includes("/api/filter")) {
             try {
@@ -390,6 +391,12 @@
                     "sci-fi": "science-fiction",
                     "scifi": "science-fiction",
                     "sci fi": "science-fiction",
+                    "action-adventure": "action",
+                    "action & adventure": "action",
+                    "sci-fi-fantasy": "science-fiction",
+                    "sci-fi & fantasy": "science-fiction",
+                    "war-politics": "war",
+                    "war & politics": "war",
                     "18+": "18"
                 };
                 const canonicalSlug = (val) => {
@@ -543,7 +550,7 @@
                 });
 
                 return { results: filtered, offline: true, taxonomy: global.CINESUBZ_TAXONOMY };
-            } catch (_) {}
+            } catch (_) { }
         }
         if (endpoint.includes("/api/details")) {
             try {
@@ -556,7 +563,7 @@
                     return du === target || (du && target && (target.includes(du) || du.includes(target)));
                 });
                 if (match) return { details: match, offline: true };
-            } catch (_) {}
+            } catch (_) { }
         }
         return null;
     }
@@ -703,7 +710,7 @@
             });
             (global.CINESUBZ_FALLBACK_DETAILS || []).forEach(addItem);
             (global.CINESUBZ_FALLBACK_SINHALA || []).forEach(addItem);
-        } catch (_) {}
+        } catch (_) { }
         _catalogPosterIndex = { byUrl, byTitle, byBaseTitle };
         return _catalogPosterIndex;
     }
@@ -998,11 +1005,11 @@
                 updatedAt: Date.now()
             });
             localStorage.setItem("ms_watch_history", JSON.stringify(list.slice(0, 18)));
-        } catch (_) {}
+        } catch (_) { }
     }
 
     function clearWatchHistory() {
-        try { localStorage.removeItem("ms_watch_history"); } catch (_) {}
+        try { localStorage.removeItem("ms_watch_history"); } catch (_) { }
         const track = document.getElementById("continue_watching_track");
         const sec = document.getElementById("continue-watching-section");
         if (track) track.innerHTML = "";
@@ -1096,7 +1103,7 @@
         try {
             saveWatchHistory(normalized, autoPlay ? 35 : 15);
             sessionStorage.setItem("ms_pending_movie", JSON.stringify(normalized));
-        } catch (_) {}
+        } catch (_) { }
 
         const params = new URLSearchParams();
         if (normalized.title) params.set("title", normalized.title);
@@ -1301,7 +1308,7 @@
                 const res = await fetchCineSubzAPI(`/api/episode?url=${encodeURIComponent(ep.url)}`);
                 const d = res?.details || res || {};
                 epLinks = d.download_links || d.links || [];
-            } catch (_) {}
+            } catch (_) { }
         }
         _dlModalState.rawLinks = epLinks;
         _dlModalState.links = normalizePopupLinks(epLinks.length ? epLinks : [{ quality_info: "Episode HD", url: ep.url || _dlModalState.movie.url }], _dlModalState.movie);
@@ -1354,7 +1361,7 @@
             }
 
             let botNum = "94722926276";
-            try { botNum = String(localStorage.getItem("moviestream_bot_number") || botNum).replace(/[^0-9]/g, "") || "94722926276"; } catch (_) {}
+            try { botNum = String(localStorage.getItem("moviestream_bot_number") || botNum).replace(/[^0-9]/g, "") || "94722926276"; } catch (_) { }
             let pin = "";
             for (const pinBase of getBotOriginCandidates()) {
                 try {
@@ -1384,7 +1391,7 @@
                         }
                         break;
                     }
-                } catch (_) {}
+                } catch (_) { }
             }
 
             const finalPin = pin || clientPin;
@@ -1395,10 +1402,10 @@
                     waWin.opener = null;
                     waWin.location.href = waUrl;
                 } catch (_) {
-                    try { window.open(waUrl, "_blank", "noopener,noreferrer"); } catch (_) {}
+                    try { window.open(waUrl, "_blank", "noopener,noreferrer"); } catch (_) { }
                 }
             } else {
-                try { window.open(waUrl, "_blank", "noopener,noreferrer"); } catch (_) {}
+                try { window.open(waUrl, "_blank", "noopener,noreferrer"); } catch (_) { }
             }
 
             if (statusEl) {
@@ -1619,7 +1626,7 @@
                         renderDownloadPopupBody();
                     }
                 }
-            } catch (_) {}
+            } catch (_) { }
         }
     }
 
@@ -1872,7 +1879,7 @@
                 const res = await fetchCineSubzAPI(`/api/episode?url=${encodeURIComponent(currentModalMovie.episodeUrl)}`);
                 const d = res?.details || res || {};
                 links = d.download_links || d.links || [];
-            } catch (_) {}
+            } catch (_) { }
         }
         currentModalLinks = links;
         currentSelectedDirectUrl = links[0] ? unwrapNestedDownloadUrl(links[0].real_direct_download_url || links[0].url || links[0].link || "") : "";
@@ -1917,7 +1924,7 @@
             iframe.src = "";
             video.classList.remove("hidden");
             video.src = streamUrl;
-            video.play().catch(() => {});
+            video.play().catch(() => { });
         }
         playerSec.scrollIntoView({ behavior: "smooth", block: "nearest" });
     }
@@ -1988,7 +1995,7 @@
             const tgItems = (tgRes.status === "fulfilled" && Array.isArray(tgRes.value)) ? tgRes.value : [];
 
             const html = tgItems.map(m => renderPosterCard(m, { isTelegram: m.source !== "cinesubz" })).join("") +
-                         csItems.map(m => renderPosterCard(m)).join("");
+                csItems.map(m => renderPosterCard(m)).join("");
 
             if (html) {
                 if (status) status.textContent = `Found ${tgItems.length + csItems.length} result(s) for "${q}"`;
@@ -2024,8 +2031,8 @@
                 headers,
                 keepalive: true,
                 body: JSON.stringify(payload)
-            }).catch(() => {});
-        } catch (_) {}
+            }).catch(() => { });
+        } catch (_) { }
     }
 
     // 10. Social Media Footer Hydration
@@ -2051,7 +2058,7 @@
             const v = sessionStorage.getItem("ms_sl_next_is_ad");
             if (v === "0") return false;
             if (v === "1") return true;
-        } catch (_) {}
+        } catch (_) { }
         return global.__msSlNextIsAd !== false;
     }
 
@@ -2061,7 +2068,7 @@
         global.__msSlNextIsAd = Boolean(val);
         try {
             sessionStorage.setItem("ms_sl_next_is_ad", val ? "1" : "0");
-        } catch (_) {}
+        } catch (_) { }
     }
 
     function triggerSmartlink() {

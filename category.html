@@ -4,7 +4,7 @@
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
     <script src="assets/sentinel.js"></script>
-    <script src="assets/ad-gate.js?v=20261126g"></script>
+    <script src="assets/ad-gate.js?v=20261130a"></script>
 
     <!-- Primary SEO Meta Tags -->
     <title>Browse Movies &amp; Complete TV Series by Year, Language &amp; Genre | MovieStream.top</title>
@@ -44,7 +44,7 @@
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
     <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800;900&family=DM+Sans:wght@500;700;800&family=Noto+Sans+Sinhala:wght@400;500;600;700;800&display=swap" />
 
-    <link rel="stylesheet" href="assets/styles.css?v=20261126g" />
+    <link rel="stylesheet" href="assets/styles.css?v=20261130a" />
 
     <script type="application/ld+json">
     {
@@ -363,8 +363,8 @@
         </button>
     </nav>
 
-    <script defer src="assets/catalog-fallback.js?v=20261126g"></script>
-    <script defer src="assets/app-core.js?v=20261126g"></script>
+    <script defer src="assets/catalog-fallback.js?v=20261130a"></script>
+    <script defer src="assets/app-core.js?v=20261130a"></script>
     <script>
         let _catPage = 1;
         let _catAccumulated = [];
@@ -783,11 +783,20 @@
                 return;
             }
 
-            // Sinhala Movies Vault branch (client-side page slicing at 24/page if large)
+            // Sinhala Movies Vault branch (merges Telegram Vault + CineSubz Sinhala archive)
             const isSinhalaLang = (lang === "sinhala" || lang === "sinhala-sub");
-            if (cat === "sinhala" || (isSinhalaLang && cat === "all" && genre === "all")) {
+            if (cat === "sinhala" || (isSinhalaLang && (cat === "all" || cat === "movies") && genre === "all")) {
                 _catIsTelegram = true;
-                let allItems = await MS.fetchSinhalaMovies(q, year === "all" ? "" : year);
+                const [tgItems, csData] = await Promise.all([
+                    MS.fetchSinhalaMovies(q, year === "all" ? "" : year),
+                    MS.fetchCineSubzAPI(`/api/filter?language=sinhala${year !== "all" ? `&year=${encodeURIComponent(year)}` : ""}${cat === "movies" ? "&media_type=movies" : ""}${q ? `&q=${encodeURIComponent(q)}` : ""}`).catch(() => ({ results: [] }))
+                ]);
+                let allItems = [...tgItems];
+                const seenTitles = new Set(allItems.map(x => String(x.title || "").trim().toLowerCase()));
+                for (const it of (csData?.results || [])) {
+                    const tk = String(it.title || "").trim().toLowerCase();
+                    if (tk && !seenTitles.has(tk)) { seenTitles.add(tk); allItems.push({ ...it, source: "cinesubz" }); }
+                }
                 if (reqId !== _catRequestSeq) return;
                 if (quality !== "all") {
                     const qKey = quality.toLowerCase();

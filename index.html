@@ -6,7 +6,7 @@
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
     <script src="assets/sentinel.js"></script>
-    <script src="assets/ad-gate.js?v=20261126g"></script>
+    <script src="assets/ad-gate.js?v=20261130a"></script>
 
     <!-- Primary SEO Meta Tags (Sri Lanka + Global Cinema) -->
     <title>MovieStream.top - Sinhala Subtitled Movies, Complete TV Series &amp; Sinhala Film Download</title>
@@ -60,7 +60,7 @@
     <link rel="stylesheet"
         href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800;900&family=DM+Sans:wght@500;700;800&family=Noto+Sans+Sinhala:wght@400;500;600;700;800&display=swap" />
 
-    <link rel="stylesheet" href="assets/styles.css?v=20261126g" />
+    <link rel="stylesheet" href="assets/styles.css?v=20261130a" />
 
     <!-- Structured Data for Google Search Rich Snippets -->
     <script type="application/ld+json">
@@ -1042,8 +1042,8 @@
         </button>
     </nav>
 
-    <script defer src="assets/catalog-fallback.js?v=20261126g"></script>
-    <script defer src="assets/app-core.js?v=20261126g"></script>
+    <script defer src="assets/catalog-fallback.js?v=20261130a"></script>
+    <script defer src="assets/app-core.js?v=20261130a"></script>
     <script>
         let _heroSlides = [];
         let _heroIdx = 0;
@@ -1478,11 +1478,20 @@
 
             const homeGenre = document.getElementById("hf_genre")?.value || "all";
             const isSinhalaHome = lang === "sinhala" || lang === "sinhala-sub";
-            if (type === "sinhala" && homeGenre === "all") {
-                const tg = await MS.fetchSinhalaMovies("", year === "all" ? "" : year);
-                if (head) head.textContent = `Sinhala Movies (${tg.length})`;
-                grid.innerHTML = tg.length
-                    ? tg.map(m => MS.renderPosterCard(m, { isTelegram: m.source !== "cinesubz" })).join("")
+            if ((type === "sinhala" || (isSinhalaHome && (type === "all" || type === "movies"))) && homeGenre === "all" && quality === "all") {
+                const [tg, csRes] = await Promise.all([
+                    MS.fetchSinhalaMovies("", year === "all" ? "" : year),
+                    MS.fetchCineSubzAPI(`/api/filter?language=sinhala${year !== "all" ? `&year=${encodeURIComponent(year)}` : ""}${type === "movies" ? "&media_type=movies" : ""}`).catch(() => ({ results: [] }))
+                ]);
+                const merged = [...tg];
+                const seenT = new Set(merged.map(x => String(x.title || "").trim().toLowerCase()));
+                for (const it of (csRes?.results || [])) {
+                    const tk = String(it.title || "").trim().toLowerCase();
+                    if (tk && !seenT.has(tk)) { seenT.add(tk); merged.push({ ...it, source: "cinesubz" }); }
+                }
+                if (head) head.textContent = `Sinhala Movies (${merged.length})`;
+                grid.innerHTML = merged.length
+                    ? merged.map(m => MS.renderPosterCard(m, { isTelegram: m.source !== "cinesubz" })).join("")
                     : `<div style="grid-column:1/-1;padding:18px;color:var(--ms-text-muted);">No matching Sinhala movies returned right now.</div>`;
                 return;
             }
