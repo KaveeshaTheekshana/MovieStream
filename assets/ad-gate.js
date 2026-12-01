@@ -380,11 +380,23 @@
         var isLarge = rect.width >= vw * 0.55 && rect.height >= vh * 0.55;
         if (!isLarge) return true;
 
-        var box = computeVisibleCardsUnionInIframe(node, doc, vw, vh);
+        node.__msNudging = true;
+        var box = null;
+        try {
+            box = computeVisibleCardsUnionInIframe(node, doc, vw, vh);
+        } finally {
+            node.__msNudging = false;
+        }
         if (!box) {
-            node.style.removeProperty("clip-path");
-            node.style.removeProperty("-webkit-clip-path");
-            node.setAttribute("data-ms-ad-overlay", "1");
+            if (node.__msLastClip !== "") {
+                node.__msLastClip = "";
+                node.style.removeProperty("clip-path");
+                node.style.removeProperty("-webkit-clip-path");
+            }
+            if (node.__msOverlayFlagged !== true) {
+                node.__msOverlayFlagged = true;
+                node.setAttribute("data-ms-ad-overlay", "1");
+            }
             return true;
         }
         // Only clip when visible cards do not span almost the entire screen
@@ -395,9 +407,17 @@
             var right = Math.max(0, Math.round(vw - (box.right + pad)));
             var bottom = Math.max(0, Math.round(vh - (box.bottom + pad)));
             var clipVal = "inset(" + top + "px " + right + "px " + bottom + "px " + left + "px round 16px)";
-            node.removeAttribute("data-ms-ad-overlay");
-            node.style.setProperty("clip-path", clipVal, "important");
-            node.style.setProperty("-webkit-clip-path", clipVal, "important");
+            if (node.__msOverlayFlagged !== false) {
+                node.__msOverlayFlagged = false;
+                node.removeAttribute("data-ms-ad-overlay");
+            }
+            if (node.__msLastClip !== clipVal) {
+                node.__msLastClip = clipVal;
+                node.style.setProperty("clip-path", clipVal, "important");
+                node.style.setProperty("-webkit-clip-path", clipVal, "important");
+                node.style.setProperty("will-change", "transform", "important");
+                node.style.setProperty("transform", "translateZ(0)", "important");
+            }
             return true;
         }
         return false;
@@ -434,30 +454,38 @@
         } catch (_) { }
     }
 
-    function checkAndFlagOverlayNode(node) {
+    function checkAndFlagOverlayNode(node, cachedVw, cachedVh) {
         try {
             if (!node || node.nodeType !== 1) return;
             var tag = node.tagName;
             if (tag !== "DIV" && tag !== "A" && tag !== "IFRAME" && tag !== "SPAN" && tag !== "INS" && tag !== "SECTION") return;
             if (isKnownUiRootElement(node)) return;
+            if (node.hidden || (node.style && node.style.display === "none")) return;
             var st = global.getComputedStyle ? global.getComputedStyle(node) : null;
-            if (!st) return;
-            var vw = global.innerWidth || 360;
-            var vh = global.innerHeight || 640;
+            if (!st || st.display === "none" || st.visibility === "hidden") return;
+            var vw = cachedVw || global.innerWidth || 360;
+            var vh = cachedVh || global.innerHeight || 640;
 
             if (tag === "IFRAME" && syncSameOriginAdIframeClip(node, st, vw, vh)) {
                 return;
             }
 
             if (st.position !== "fixed" && st.position !== "absolute") {
-                if (node.getAttribute("data-ms-ad-overlay") === "1") node.removeAttribute("data-ms-ad-overlay");
+                if (node.__msOverlayFlagged === true || node.getAttribute("data-ms-ad-overlay") === "1") {
+                    node.__msOverlayFlagged = false;
+                    node.removeAttribute("data-ms-ad-overlay");
+                }
                 return;
             }
 
             var rect = node.getBoundingClientRect();
             // Compact floating push card directly mounted on body: keep clickable, only nudge clear of sticky navbar
             if (rect.width < vw * 0.55 && rect.height < vh * 0.55) {
-                if (node.getAttribute("data-ms-ad-overlay") === "1") node.removeAttribute("data-ms-ad-overlay");
+                if (node.__msOverlayFlagged === true || node.getAttribute("data-ms-ad-overlay") === "1") {
+                    node.__msOverlayFlagged = false;
+                    node.removeAttribute("data-ms-ad-overlay");
+                }
+                if (node.getAttribute("data-ms-ad-card") !== "1") node.setAttribute("data-ms-ad-card", "1");
                 nudgeTopRightStackBelowHeader([{ el: node, rect: rect, st: st }], vw, vh);
                 return;
             }
@@ -466,36 +494,68 @@
             var isAnchorTrap = (tag === "A") && rect.width >= vw * 0.45 && rect.height >= vh * 0.4;
             if (isFullScreenTrap || isAnchorTrap) {
                 // Make full-screen ad wrapper/backdrop click-through while preserving inner ad cards as clickable!
-                node.setAttribute("data-ms-ad-overlay", "1");
+                if (node.__msOverlayFlagged !== true) {
+                    node.__msOverlayFlagged = true;
+                    node.setAttribute("data-ms-ad-overlay", "1");
+                }
                 markInnerFloatingAdCards(node, vw, vh);
             }
         } catch (_) { }
     }
 
-    function flagInvisibleFullOverlays(rootEl) {
+    var auditQueue = typeof Set === "function" ? new Set() : null;
+    var auditArray = [];
+    var auditScheduled = false;
+    var auditIncludeRoots = false;
+
+    function flushOverlayAudit() {
+        auditScheduled = false;
         try {
-            var docEl = global.document && global.document.documentElement;
-            if (docEl && docEl.children) {
-                for (var h = 0; h < docEl.children.length; h++) {
-                    checkAndFlagOverlayNode(docEl.children[h]);
+            var vw = global.innerWidth || 360;
+            var vh = global.innerHeight || 640;
+            if (auditIncludeRoots) {
+                auditIncludeRoots = false;
+                var docEl = global.document && global.document.documentElement;
+                if (docEl && docEl.children) {
+                    for (var h = 0; h < docEl.children.length; h++) {
+                        checkAndFlagOverlayNode(docEl.children[h], vw, vh);
+                    }
                 }
-            }
-            var bodyEl = global.document && global.document.body;
-            if (bodyEl && bodyEl.children) {
-                for (var b = 0; b < bodyEl.children.length; b++) {
-                    checkAndFlagOverlayNode(bodyEl.children[b]);
-                }
-            }
-            if (rootEl && rootEl !== docEl && rootEl !== bodyEl) {
-                checkAndFlagOverlayNode(rootEl);
-                if (rootEl.querySelectorAll) {
-                    var nested = rootEl.querySelectorAll("div, a, iframe, span, ins");
-                    for (var n = 0; n < nested.length && n < 30; n++) {
-                        checkAndFlagOverlayNode(nested[n]);
+                var bodyEl = global.document && global.document.body;
+                if (bodyEl && bodyEl.children) {
+                    for (var b = 0; b < bodyEl.children.length; b++) {
+                        checkAndFlagOverlayNode(bodyEl.children[b], vw, vh);
                     }
                 }
             }
+            var items = auditQueue ? Array.from(auditQueue) : auditArray.slice();
+            if (auditQueue) auditQueue.clear();
+            auditArray.length = 0;
+            for (var i = 0; i < items.length && i < 24; i++) {
+                var target = items[i];
+                if (!target || !target.isConnected) continue;
+                checkAndFlagOverlayNode(target, vw, vh);
+            }
         } catch (_) { }
+    }
+
+    function scheduleOverlayAudit(node, includeRoots) {
+        if (includeRoots) auditIncludeRoots = true;
+        if (node && node.nodeType === 1 && !isKnownUiRootElement(node)) {
+            if (auditQueue) auditQueue.add(node);
+            else if (auditArray.length < 24) auditArray.push(node);
+        }
+        if (auditScheduled) return;
+        auditScheduled = true;
+        if (typeof global.requestAnimationFrame === "function") {
+            global.requestAnimationFrame(flushOverlayAudit);
+        } else {
+            setTimeout(flushOverlayAudit, 16);
+        }
+    }
+
+    function flagInvisibleFullOverlays(rootEl) {
+        scheduleOverlayAudit(rootEl, true);
     }
 
     // Wrap EventTarget.prototype.addEventListener BEFORE external Monetag tags run
@@ -561,7 +621,6 @@
 
     origAEL.call(global.document, "pointerdown", function (e) {
         recordPointerContext(e);
-        flagInvisibleFullOverlays(global.document.body);
     }, true);
 
     origAEL.call(global.document, "mousedown", recordPointerContext, true);
@@ -619,15 +678,20 @@
             if (typeof global.MutationObserver === "function" && doc.documentElement) {
                 var reclipPending = false;
                 var scheduleIframeReclip = function () {
-                    if (reclipPending) return;
+                    if (iframeEl.__msNudging || reclipPending) return;
                     reclipPending = true;
-                    setTimeout(function () {
+                    var runReclip = function () {
                         reclipPending = false;
-                        checkAndFlagOverlayNode(iframeEl);
-                    }, 40);
+                        scheduleOverlayAudit(iframeEl, false);
+                    };
+                    if (typeof global.requestAnimationFrame === "function") {
+                        global.requestAnimationFrame(runReclip);
+                    } else {
+                        setTimeout(runReclip, 48);
+                    }
                 };
                 var iframeMo = new global.MutationObserver(scheduleIframeReclip);
-                iframeMo.observe(doc.documentElement, { childList: true, subtree: true, attributes: true, attributeFilter: ["style", "class", "hidden"] });
+                iframeMo.observe(doc.documentElement, { childList: true, subtree: true });
             }
         } catch (_) { }
     }
@@ -636,15 +700,15 @@
         try {
             if (!node || node.nodeType !== 1 || node.tagName !== "IFRAME") return;
             if (node.id && /^(?:ms_|mv_|cat_|dl_)/.test(node.id)) return;
+            if (isKnownUiRootElement(node)) return;
             bindIframeDocPointerListeners(node);
-            checkAndFlagOverlayNode(node);
+            scheduleOverlayAudit(node, false);
             if (!node.__msLoadBound) {
                 node.__msLoadBound = true;
                 origAEL.call(node, "load", function () {
                     bindIframeDocPointerListeners(node);
-                    checkAndFlagOverlayNode(node);
-                    setTimeout(function () { checkAndFlagOverlayNode(node); }, 180);
-                    setTimeout(function () { checkAndFlagOverlayNode(node); }, 700);
+                    scheduleOverlayAudit(node, false);
+                    setTimeout(function () { scheduleOverlayAudit(node, false); }, 200);
                 }, false);
             }
             var cw = node.contentWindow;
@@ -727,34 +791,170 @@
         }
     }
 
-    syncTurnBodyClass();
-    if (typeof global.MutationObserver === "function" && global.document && global.document.documentElement) {
-        var earlyMo = new global.MutationObserver(function (mutations) {
-            for (var m = 0; m < mutations.length; m++) {
-                var added = mutations[m].addedNodes;
-                if (added) {
-                    for (var a = 0; a < added.length; a++) {
-                        if (added[a] && added[a].nodeType === 1) {
-                            guardIframeWindowOpen(added[a]);
-                            flagInvisibleFullOverlays(added[a]);
-                        }
+    function scheduleIdleWork(fn, maxWaitMs) {
+        if (typeof global.requestIdleCallback === "function") {
+            global.requestIdleCallback(fn, { timeout: maxWaitMs || 1500 });
+        } else {
+            setTimeout(fn, Math.min(maxWaitMs || 800, 900));
+        }
+    }
+
+    function injectAsyncAdScript(src, attrs) {
+        if (!src || !global.document) return;
+        try {
+            var s = global.document.createElement("script");
+            s.async = true;
+            s.setAttribute("data-cfasync", "false");
+            try { s.fetchPriority = "low"; } catch (_) { }
+            if (attrs) {
+                for (var k in attrs) {
+                    if (Object.prototype.hasOwnProperty.call(attrs, k) && attrs[k] !== undefined && attrs[k] !== null) {
+                        s.dataset[k] = String(attrs[k]);
                     }
                 }
-                if (mutations[m].type === "attributes" && mutations[m].target && mutations[m].target.tagName === "IFRAME") {
-                    guardIframeWindowOpen(mutations[m].target);
+            }
+            s.src = src;
+            var host = global.document.body || global.document.documentElement;
+            if (host) (origAppendChild || host.appendChild).call(host, s);
+        } catch (_) { }
+    }
+
+    function mountBannerBox(box) {
+        if (!box || box.dataset.msBannerLoaded === "1") return;
+        box.dataset.msBannerLoaded = "1";
+        var key = box.getAttribute("data-ms-banner-key");
+        var src = box.getAttribute("data-ms-banner-src");
+        if (!key || !src) return;
+        try {
+            var ifr = global.document.createElement("iframe");
+            ifr.width = "300";
+            ifr.height = "250";
+            ifr.loading = "lazy";
+            ifr.setAttribute("frameborder", "0");
+            ifr.setAttribute("scrolling", "no");
+            ifr.setAttribute("title", "Advertisement");
+            ifr.style.cssText = "width:300px;height:250px;border:0;display:block;overflow:hidden;";
+            var safeKey = String(key).replace(/[^a-zA-Z0-9_-]/g, "");
+            var safeSrc = String(src).replace(/"/g, "&quot;");
+            ifr.srcdoc = "<!doctype html><html><body style=\"margin:0;padding:0;overflow:hidden;background:transparent;\"><script>atOptions={key:'" + safeKey + "',format:'iframe',height:250,width:300,params:{}};</script><script async data-cfasync=\"false\" src=\"" + safeSrc + "\"></script></body></html>";
+            box.appendChild(ifr);
+        } catch (_) { }
+    }
+
+    function mountNativeBox(wrap) {
+        if (!wrap || wrap.dataset.msNativeLoaded === "1") return;
+        wrap.dataset.msNativeLoaded = "1";
+        var src = wrap.getAttribute("data-ms-native-src");
+        if (!src) return;
+        try {
+            var s = global.document.createElement("script");
+            s.async = true;
+            s.setAttribute("data-cfasync", "false");
+            try { s.fetchPriority = "low"; } catch (_) { }
+            s.src = src;
+            wrap.appendChild(s);
+        } catch (_) { }
+    }
+
+    function bootDeferredAds() {
+        if (global.__msDeferredAdsBooted || global.__KV_BLOCKED || !global.document) return;
+        global.__msDeferredAdsBooted = true;
+
+        var bannerBoxes = global.document.querySelectorAll(".ms-ad-300x250-box[data-ms-banner-src]");
+        var nativeBoxes = global.document.querySelectorAll(".ms-native-ad-wrap[data-ms-native-src]");
+
+        if (typeof global.IntersectionObserver === "function" && (bannerBoxes.length || nativeBoxes.length)) {
+            var adIo = new global.IntersectionObserver(function (entries) {
+                for (var i = 0; i < entries.length; i++) {
+                    if (!entries[i].isIntersecting) continue;
+                    var t = entries[i].target;
+                    adIo.unobserve(t);
+                    if (t.hasAttribute("data-ms-banner-src")) mountBannerBox(t);
+                    else if (t.hasAttribute("data-ms-native-src")) mountNativeBox(t);
+                }
+            }, { rootMargin: "450px 0px" });
+            for (var bi = 0; bi < bannerBoxes.length; bi++) adIo.observe(bannerBoxes[bi]);
+            for (var ni = 0; ni < nativeBoxes.length; ni++) adIo.observe(nativeBoxes[ni]);
+        } else {
+            scheduleIdleWork(function () {
+                for (var bi = 0; bi < bannerBoxes.length; bi++) mountBannerBox(bannerBoxes[bi]);
+                for (var ni = 0; ni < nativeBoxes.length; ni++) mountNativeBox(nativeBoxes[ni]);
+            }, 1200);
+        }
+
+        // Stagger global floating/push/social ad tags across idle slots AFTER first paint & UI hydration
+        var holder = global.document.querySelector("[data-ms-deferred-ads='1']");
+        if (!holder) return;
+        var bancaBar = holder.getAttribute("data-ms-banca-bar");
+        var qugeSrc = holder.getAttribute("data-ms-quge-src");
+        var qugeZone = holder.getAttribute("data-ms-quge-zone");
+        var al5Src = holder.getAttribute("data-ms-al5-src");
+        var al5Zone = holder.getAttribute("data-ms-al5-zone");
+
+        var startStaggered = function () {
+            if (bancaBar) {
+                scheduleIdleWork(function () { injectAsyncAdScript(bancaBar); }, 1400);
+            }
+            if (qugeSrc) {
+                setTimeout(function () {
+                    scheduleIdleWork(function () { injectAsyncAdScript(qugeSrc, qugeZone ? { zone: qugeZone } : null); }, 1600);
+                }, 350);
+            }
+            if (al5Src) {
+                setTimeout(function () {
+                    scheduleIdleWork(function () { injectAsyncAdScript(al5Src, al5Zone ? { zone: al5Zone } : null); }, 1900);
+                }, 700);
+            }
+        };
+        if (typeof global.requestAnimationFrame === "function") {
+            global.requestAnimationFrame(function () { setTimeout(startStaggered, 450); });
+        } else {
+            setTimeout(startStaggered, 550);
+        }
+    }
+
+    syncTurnBodyClass();
+    var bodyObserverAttached = false;
+    function attachTopLevelOverlayObservers() {
+        if (typeof global.MutationObserver !== "function" || !global.document) return;
+        var handleTopChildren = function (mutations) {
+            for (var m = 0; m < mutations.length; m++) {
+                var added = mutations[m].addedNodes;
+                if (!added) continue;
+                for (var a = 0; a < added.length; a++) {
+                    var node = added[a];
+                    if (!node || node.nodeType !== 1) continue;
+                    if (node.tagName === "BODY" && !bodyObserverAttached) {
+                        bodyObserverAttached = true;
+                        new global.MutationObserver(handleTopChildren).observe(node, { childList: true });
+                    }
+                    if (!isKnownUiRootElement(node)) {
+                        if (node.tagName === "IFRAME") guardIframeWindowOpen(node);
+                        scheduleOverlayAudit(node, false);
+                    }
                 }
             }
-        });
-        earlyMo.observe(global.document.documentElement, { childList: true, subtree: true, attributes: true, attributeFilter: ["srcdoc", "style", "class"] });
+        };
+        if (global.document.documentElement) {
+            new global.MutationObserver(handleTopChildren).observe(global.document.documentElement, { childList: true });
+        }
+        if (global.document.body && !bodyObserverAttached) {
+            bodyObserverAttached = true;
+            new global.MutationObserver(handleTopChildren).observe(global.document.body, { childList: true });
+        }
     }
+    attachTopLevelOverlayObservers();
+
     origAEL.call(global.document, "DOMContentLoaded", function () {
         syncTurnBodyClass();
-        flagInvisibleFullOverlays(global.document.body);
+        attachTopLevelOverlayObservers();
+        scheduleOverlayAudit(null, true);
+        bootDeferredAds();
     });
     origAEL.call(global, "pageshow", syncTurnBodyClass);
     origAEL.call(global, "focus", syncTurnBodyClass);
     origAEL.call(global, "resize", function () {
-        flagInvisibleFullOverlays(global.document && global.document.body);
+        scheduleOverlayAudit(null, true);
     }, { passive: true });
 
     global.__MS_AD_GATE = {
@@ -770,6 +970,7 @@
         isExcludedTarget: isExcludedTarget,
         isGateableTarget: isGateableTarget,
         openSmartlinkTrusted: openSmartlinkTrusted,
+        bootDeferredAds: bootDeferredAds,
         getStats: getStats
     };
 })(window);

@@ -131,10 +131,9 @@ button {
     position: sticky;
     top: 0;
     z-index: 60;
-    background: rgba(255, 255, 255, 0.94);
-    backdrop-filter: blur(14px);
-    -webkit-backdrop-filter: blur(14px);
+    background: rgba(255, 255, 255, 0.97);
     border-bottom: 1px solid var(--ms-border);
+    contain: layout style;
 }
 
 .ms-header-inner {
@@ -826,6 +825,8 @@ button {
 /* Section Rows & Carousels */
 .ms-section {
     margin: 26px 0 34px;
+    content-visibility: auto;
+    contain-intrinsic-size: 0 330px;
 }
 
 .ms-section-head {
@@ -1199,8 +1200,7 @@ button {
 }
 
 #row_genres .ms-genre-bg {
-    will-change: transform;
-    animation: msGenreBreathe 7s ease-in-out infinite;
+    transition: transform 0.35s cubic-bezier(0.22, 1, 0.36, 1);
 }
 
 .ms-genre-card span {
@@ -3531,6 +3531,7 @@ select {
 .ms-ad-section {
     margin-top: 20px;
     margin-bottom: 20px;
+    contain: layout style;
 }
 
 .ms-ad-banner-center {
@@ -3560,6 +3561,7 @@ select {
     justify-content: center;
     overflow: hidden;
     position: relative;
+    contain: strict;
 }
 
 .ms-ad-300x250-box iframe {
@@ -3577,6 +3579,7 @@ select {
     box-shadow: var(--ms-shadow-sm);
     padding: 12px;
     overflow: hidden;
+    contain: layout style;
 }
 
 @media (max-width: 780px) {
@@ -3596,7 +3599,11 @@ select {
 [data-ms-ad-overlay="1"] {
     pointer-events: none !important;
 }
-[data-ms-ad-card="1"],
+[data-ms-ad-card="1"] {
+    pointer-events: auto !important;
+    will-change: transform;
+    transform: translateZ(0);
+}
 [data-ms-ad-card="1"] * {
     pointer-events: auto !important;
 }
