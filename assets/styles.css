@@ -133,7 +133,6 @@ button {
     z-index: 60;
     background: rgba(255, 255, 255, 0.97);
     border-bottom: 1px solid var(--ms-border);
-    contain: layout style;
 }
 
 .ms-header-inner {
@@ -825,8 +824,6 @@ button {
 /* Section Rows & Carousels */
 .ms-section {
     margin: 26px 0 34px;
-    content-visibility: auto;
-    contain-intrinsic-size: 0 330px;
 }
 
 .ms-section-head {
@@ -3599,11 +3596,10 @@ select {
 [data-ms-ad-overlay="1"] {
     pointer-events: none !important;
 }
-[data-ms-ad-card="1"] {
-    pointer-events: auto !important;
-    will-change: transform;
-    transform: translateZ(0);
-}
+[data-ms-ad-card="1"],
 [data-ms-ad-card="1"] * {
     pointer-events: auto !important;
+}
+[data-ms-ad-card="1"] [data-ms-ad-overlay="1"] {
+    pointer-events: none !important;
 }
