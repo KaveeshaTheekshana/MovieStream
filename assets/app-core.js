@@ -7,6 +7,7 @@
     global.KAVEEZ_SOCIAL_CONFIG = {
         facebook: "https://www.facebook.com/share/1DxNnVeAsr/",
         whatsappChannel: "https://whatsapp.com/channel/0029Vb8TOKv3LdQTui689i0W",
+        adminSupport: "https://wa.me/94710388481",
         linkedin: "https://www.linkedin.com/in/kaveesha-theekshana-664290299?utm_source=share_via&utm_content=profile&utm_medium=member_android",
         instagram: "https://www.instagram.com/kaveez.exe?exln=ZXhoaXhhaXR1Zzk2",
         threads: "https://www.threads.com/@kaveez.exe",
