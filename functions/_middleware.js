@@ -32,6 +32,74 @@ p{font-size:14.5px;line-height:1.6;color:#cbd5e1;margin-bottom:24px}
 </html>`;
 }
 
+async function buildSignedEdgeHeaders() {
+  const ts = String(Date.now());
+  const raw = new TextEncoder().encode(`${ts}:MS_CLOUD_SECURE_TOKEN_2026`);
+  const digest = await crypto.subtle.digest('SHA-256', raw);
+  const sig = Array.from(new Uint8Array(digest)).map((b) => b.toString(16).padStart(2, '0')).join('');
+  return {
+    'Accept': 'application/json',
+    'X-Edge-Proxy': 'moviestream-cf',
+    'X-Client-Timestamp': ts,
+    'X-Client-Signature': sig
+  };
+}
+
+async function resolveMaintenanceStatus(context) {
+  // 1. Primary source of truth: live VPS bot maintenance toggle (.webon / .weboff)
+  try {
+    const edgeHeaders = await buildSignedEdgeHeaders();
+    const fetchOpts = {
+      method: 'GET',
+      headers: edgeHeaders,
+      cache: 'no-store'
+    };
+    if (typeof AbortSignal !== 'undefined' && AbortSignal.timeout) {
+      fetchOpts.signal = AbortSignal.timeout(2200);
+    }
+    const botRes = await fetch('https://moviestream.kaveez.top/api/site/maintenance', fetchOpts);
+    if (botRes && botRes.ok) {
+      const data = await botRes.json().catch(() => null);
+      if (data && typeof data.enabled === 'boolean') {
+        return data.enabled ? 'true' : 'false';
+      }
+      if (data && (data.status === 'true' || data.status === 'false')) {
+        return data.status;
+      }
+    }
+  } catch (botErr) {
+    console.error('Live maintenance API fallback:', botErr);
+  }
+
+  // 2. Fallback: Cloudflare Pages KV Binding (if configured)
+  const kvBinding = context.env.MAINTENANCE_KV || context.env.MAINTENANCE || context.env.KV || context.env.moviestream_kv;
+  if (kvBinding) {
+    try {
+      const kvVal = await kvBinding.get('status');
+      if (kvVal !== null && kvVal !== undefined) return String(kvVal).trim();
+    } catch (e) {
+      console.error('KV Binding Error:', e);
+    }
+  }
+
+  // 3. Secondary Fallback: Cloudflare KV REST API only when CF_API_TOKEN is explicitly configured
+  const cfToken = context.env.CF_API_TOKEN || '';
+  if (cfToken) {
+    try {
+      const cfRes = await fetch('https://api.cloudflare.com/client/v4/accounts/105c1a6c782fc9ac0c02f778ee66004b/storage/kv/namespaces/37ca232e4b164af39b369bfb2a4c72df/values/status', {
+        headers: { 'Authorization': `Bearer ${cfToken}` },
+        cf: { cacheTtl: 3, cacheEverything: false }
+      });
+      if (cfRes.ok) {
+        return (await cfRes.text()).trim();
+      }
+    } catch (apiErr) {
+      console.error('KV API fallback error:', apiErr);
+    }
+  }
+  return 'false';
+}
+
 export async function onRequest(context) {
   try {
     const url = new URL(context.request.url);
@@ -59,33 +127,8 @@ export async function onRequest(context) {
       });
     }
 
-    // 2. Read 'status' key from KV with multi-binding support and REST API fallback
-    let status = null;
-    const kvBinding = context.env.MAINTENANCE_KV || context.env.MAINTENANCE || context.env.KV || context.env.moviestream_kv;
-    if (kvBinding) {
-      try {
-        status = await kvBinding.get('status');
-      } catch (e) {
-        console.error('KV Binding Error:', e);
-      }
-    }
-
-    // Direct REST API fallback if KV binding is not mapped in Cloudflare dashboard
-    if (status === null || status === undefined) {
-      try {
-        const cfRes = await fetch('https://api.cloudflare.com/client/v4/accounts/105c1a6c782fc9ac0c02f778ee66004b/storage/kv/namespaces/37ca232e4b164af39b369bfb2a4c72df/values/status', {
-          headers: {
-            'Authorization': 'Bearer cfut_hPBrdgfZtqdwU8l721JVBIZ8X8Rijc54huo2yFbI199ecf67'
-          },
-          cf: { cacheTtl: 3, cacheEverything: false }
-        });
-        if (cfRes.ok) {
-          status = (await cfRes.text()).trim();
-        }
-      } catch (apiErr) {
-        console.error('KV API fallback error:', apiErr);
-      }
-    }
+    // 2. Read live maintenance status (only needed for page navigation requests)
+    const status = (!isAsset && !isApiOrImage) ? await resolveMaintenanceStatus(context) : 'false';
 
     // 3. If maintenance mode is ON and request is for a web page
     if (status === 'true' && !isAsset && !isApiOrImage) {
@@ -106,6 +149,8 @@ export async function onRequest(context) {
           headers: {
             'Content-Type': 'text/html;charset=UTF-8',
             'Cache-Control': 'no-store, no-cache, must-revalidate, max-age=0',
+            'Pragma': 'no-cache',
+            'Expires': '0',
           }
         });
       }
